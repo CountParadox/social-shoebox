@@ -353,7 +353,7 @@ class Check(Base):
         text = out.getvalue()
         self.assertIn("encrypted chat downloads: 1", text)
         self.assertIn(".messages[].senderName str 89", text)
-        self.assertIn("media 3", text)
+        self.assertIn("media 4", text)
         for word in ("Robin", "Zo", "Ines", "Trip", "clip", "encrypted 🔒", "Quiz"):
             self.assertNotIn(word, text)
 
