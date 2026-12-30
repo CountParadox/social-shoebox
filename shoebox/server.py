@@ -103,10 +103,10 @@ class Handler(BaseHTTPRequestHandler):
             with open(os.path.join(STATIC, name), "rb") as handle:
                 return self._send(200, handle.read(), kind,
                                   [("Content-Security-Policy", CSP), ("Cache-Control", "no-cache")])
-        query = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
+        query = {k: v[0] for k, v in urllib.parse.parse_qs(url.query, keep_blank_values=True).items()}
         match = re.fullmatch(r"/(media|preview)/(\d+)", path)
         if match:
-            return self._media(int(match.group(2)), match.group(1) == "preview", "download" in query)
+            return self._media(int(match.group(2)), match.group(1) == "preview", query)
         route = api.ROUTES.get(path[5:]) if path.startswith("/api/") else None
         if not route:
             raise api.NotFound
@@ -127,7 +127,7 @@ class Handler(BaseHTTPRequestHandler):
                 continue                  # the index was swapped for a newer one just now
         return None
 
-    def _media(self, number, small, download):
+    def _find(self, number):
         db = self._db()
         if not db:
             raise api.NotFound
@@ -139,6 +139,11 @@ class Handler(BaseHTTPRequestHandler):
         path = row and media.locate(self.server.index.base, row["name"], row["rel"])
         if not path:
             raise api.NotFound
+        return path, row
+
+    def _media(self, number, small, query):
+        path, row = self._find(number)
+        download = "download" in query
         cache = ("Cache-Control", "private, max-age=3600")
         if small:
             thumb = media.preview(path, self.server.index.data)
@@ -147,6 +152,12 @@ class Handler(BaseHTTPRequestHandler):
                     body = handle.read()
                 self._headers(200, "image/jpeg", len(body), [cache])
                 return self.wfile.write(body) if self.command != "HEAD" else None
+            if row["kind"] == "video":
+                raise api.NotFound        # never the whole video in place of a small picture
+        if "converted" in query:
+            path = media.converted(path, self.server.index.data)
+            if not path:
+                raise api.NotFound
         kind = media.sniff(path, row["kind"])
         extra = [cache, ("Accept-Ranges", "bytes"), ("Content-Security-Policy", "default-src 'none'; sandbox")]
         if download or not kind:
@@ -212,6 +223,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "Sign in first"}, 401)
         if path == "/logout":
             return self._json({"ok": True}, extra=[self._cookie("", 0)])
+        match = re.fullmatch(r"/convert/(\d+)", path)
+        if match:
+            try:
+                file, _ = self._find(int(match.group(1)))
+            except api.NotFound:
+                return self._json({"error": "Not found"}, 404)
+            return self._json({"state": media.convert(file, self.server.index.data)})
         if path == "/api/check":
             threading.Thread(target=self.server.index.update, daemon=True).start()
             return self._json({"ok": True})

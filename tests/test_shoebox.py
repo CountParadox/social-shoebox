@@ -8,6 +8,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -221,6 +222,17 @@ class Encrypted(Base):
             chat = self.ask(index, "thread", id=m["thread"], around=m["ref"])
             self.assertIn(m["id"], [x["id"] for y in chat["messages"] if y["id"] == m["ref"] for x in y["media"]])
 
+    def test_the_media_of_one_chat(self):
+        index = self.index()
+        for title, counts in (("Zoë Testcase", {"photo": 2, "video": 1, "audio": 1}), ("Maya Example", {"photo": 1, "video": 1, "audio": 1})):
+            chat = self.thread(index, title)["id"]
+            found = self.ask(index, "gallery", thread=chat)
+            self.assertEqual(found["counts"], counts)
+            self.assertEqual(len(found["media"]), sum(counts.values()))
+            self.assertEqual({m["thread"] for m in found["media"]}, {chat})
+            self.assertEqual(len(self.ask(index, "gallery", thread=chat, kind="photo")["media"]), counts["photo"])
+        self.assertIsNone(self.ask(index, "gallery")["counts"])
+
     def test_an_unmounted_folder_keeps_its_chats(self):
         index = self.index()
         shutil.rmtree(os.path.join(self.exports, "messenger"))
@@ -430,6 +442,65 @@ class Web(Base):
             with open(path, "wb") as handle:
                 handle.write(body)
             self.assertIsNone(media.sniff(path, "photo"))
+
+
+@unittest.skipUnless(media.FFMPEG, "needs ffmpeg")
+class Videos(Web):
+    """A list shows still pictures. A row of real videos would use up the browser's connections."""
+
+    def video(self, **query):
+        self.sign_in()
+        return self.ask(self.box, "gallery", kind="video", **query)["media"][0]["id"]
+
+    def test_a_still_picture_stands_in_for_a_video(self):
+        status, headers, body = self.call("/preview/%d" % self.video())
+        self.assertEqual((status, headers["Content-Type"], body[:3]), (200, "image/jpeg", b"\xff\xd8\xff"))
+        self.assertLess(len(body), 60000)
+
+    def test_the_page_never_lists_videos_as_videos(self):
+        with open(os.path.join(os.path.dirname(api.__file__), "static", "app.js"), encoding="utf-8") as handle:
+            self.assertEqual(handle.read().count('h("video"'), 1)
+
+    def test_without_ffmpeg_there_is_no_picture(self):
+        number = self.video()
+        tool, media.FFMPEG = media.FFMPEG, None
+        try:
+            self.assertEqual(self.call("/preview/%d" % number)[0], 404)
+            self.assertEqual(json.loads(self.call("/convert/%d" % number, "POST")[2]), {"state": "failed"})
+        finally:
+            media.FFMPEG = tool
+
+    def test_a_copy_is_made_when_asked_for(self):
+        number, before = self.video(), fingerprint(self.exports)
+        self.assertEqual(self.call("/media/%d?converted" % number)[0], 404)
+        for _ in range(200):
+            state = json.loads(self.call("/convert/%d" % number, "POST")[2])["state"]
+            if state != "working":
+                break
+            time.sleep(0.1)
+        self.assertEqual(state, "ready")
+        status, headers, body = self.call("/media/%d?converted" % number)
+        self.assertEqual((status, headers["Content-Type"], body[4:8]), (200, "video/mp4", b"ftyp"))
+        self.assertIn(b"avc1", body)
+        self.assertEqual(fingerprint(self.exports), before)
+
+    def test_a_picture_with_a_videos_name(self):
+        path = os.path.join(self.temp, "odd.mp4")
+        with open(path, "wb") as handle:
+            handle.write(b"\xff\xd8\xff" + bytes(50))
+        self.assertEqual(media.convert(path, self.data), "photo")
+
+    def test_a_broken_video_is_reported_once(self):
+        path = os.path.join(self.temp, "bad.mp4")
+        with open(path, "wb") as handle:
+            handle.write(b"\0\0\0\x18ftypmp42" + bytes(500))
+        self.assertIsNone(media.preview(path, self.data))
+        while media.convert(path, self.data) == "working":
+            time.sleep(0.05)
+        self.assertEqual(media.convert(path, self.data), "failed")
+
+    def test_converting_needs_a_login(self):
+        self.assertEqual(self.call("/convert/1", "POST")[0], 401)
 
 
 class Paths(Base):

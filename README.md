@@ -20,7 +20,8 @@ Everyone and everything in these pictures is made up.
 - **Messages** as conversations, end-to-end encrypted Messenger chats included, with photos, videos, voice messages, shared posts, reactions and calls. Jump to a
   month, or search inside one conversation.
 - **One account at a time.** Switch between accounts at the top of the page, or show all of them together.
-- **Media**: every photo, video and voice message in one place, each linked to the message or post it came from.
+- **Media**: every photo, video and voice message in one place, each linked to the message or post it came from. The
+  Media button in a conversation shows everything sent in that one.
 - **Activity**: likes, comments, followers, saved posts, searches, logins and every other file in the export. A file
   it has never seen before still shows up, as a labelled list.
 - **Search** across all of it, by any part of a word, in any language.
@@ -33,7 +34,8 @@ Everyone and everything in these pictures is made up.
 - There is always a login. It won't start without a password.
 - The page loads nothing from anywhere else, and a content security policy enforces that. There is no tracking.
   Links to Instagram and other sites open only when you click them.
-- The data folder holds an index with a copy of your message text, plus small photo previews. Treat it as privately as
+- The data folder holds an index with a copy of your message text, plus small pictures of your photos and videos, and
+  playable copies of the few videos your browser couldn't show. Treat it as privately as
   the exports. You can delete it at any time and it will be rebuilt.
 - It speaks plain HTTP. Keep it on your home network, or put it behind a reverse proxy with HTTPS and set
   `SHOEBOX_SECURE_COOKIE=true`.
@@ -90,7 +92,9 @@ To look around with made-up data first:
 python3 -m shoebox demo ./exports
 ```
 
-Without Docker it needs only Python 3.11 or later. Pillow is optional and makes the photo previews.
+Without Docker it needs only Python 3.11 or later. Two extras are optional: Pillow makes the photo
+previews, and ffmpeg makes still pictures for videos and playable copies of formats such as HEVC that some browsers can't
+show. The Docker image has both.
 
 ```sh
 SHOEBOX_EXPORTS=./exports SHOEBOX_DATA=./data SHOEBOX_PASSWORD_FILE=./password.txt python3 -m shoebox

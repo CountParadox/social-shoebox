@@ -1,7 +1,7 @@
 services:
   shoebox:
     build: .
-    image: social-shoebox:1.1.1
+    image: social-shoebox:1.2.0
     container_name: social-shoebox
     restart: unless-stopped
     ports:

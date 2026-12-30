@@ -61,17 +61,73 @@ function linked(text, words) {
 // -- media ------------------------------------------------------------------------------------
 const gone = text => h("span", {class: "gone"}, text || "Not in the backup");
 
+// Stills from videos can take the server a moment the first time, so only a few are asked for at once.
+// That leaves connections free for a video someone wants to watch.
+const waiting = [], seen = new IntersectionObserver(all => all.forEach(e => {
+  if (!e.isIntersecting) return;
+  seen.unobserve(e.target);
+  waiting.push(e.target);
+  nextStill();
+}), {rootMargin: "300px"});
+let asking = 0;
+function nextStill() {
+  while (asking < 3 && waiting.length) {
+    const img = waiting.pop();
+    if (!img.isConnected) continue;
+    asking++;
+    const done = () => { asking--; nextStill(); };
+    img.addEventListener("load", done, {once: true});
+    img.addEventListener("error", done, {once: true});
+    img.src = img.dataset.src;
+  }
+}
+
 function thumb(m) {
   if (m.missing) return gone();
-  if (m.kind === "video") return h("video", {src: `/media/${m.id}#t=0.1`, preload: "metadata", muted: true, playsinline: true, tabindex: -1});
   if (m.kind === "audio") return gone("Voice message");
   if (m.kind === "file") return gone(m.name || "File");
+  if (m.kind === "video") {
+    const img = h("img", {"data-src": "/preview/" + m.id, alt: "", onerror: e => e.target.replaceWith(gone("Video"))});
+    seen.observe(img);
+    return img;
+  }
   return h("img", {src: "/preview/" + m.id, alt: "", loading: "lazy", onerror: e => e.target.replaceWith(gone("Can't preview this file"))});
+}
+
+// A browser keeps loading a video that was taken off the page, and only allows a few connections to
+// one server. So videos appear only where they play, and are let go of when that ends.
+function release(box) {
+  for (const v of box.querySelectorAll("video, audio")) { v.pause(); v.removeAttribute("src"); v.load(); }
+}
+
+function player(m) {
+  let tried = false;
+  const film = src => h("video", {src, controls: true, autoplay: true, playsinline: true});
+  const v = film("/media/" + m.id);
+  // Not every browser can show every format. The server then makes a copy that all of them can.
+  const convert = async () => {
+    if (tried || !v.isConnected) return;
+    tried = true;
+    const note = gone("Your browser can't show this format, so a copy it can play is being made. A long video can take a few minutes.");
+    release(v.parentElement);
+    v.replaceWith(note);
+    let state = "working";
+    while (state === "working" && note.isConnected) {
+      state = await fetch("/convert/" + m.id, {method: "POST"}).then(r => r.json()).then(r => r.state, () => "failed");
+      if (state === "working") await new Promise(r => setTimeout(r, 1000));
+    }
+    if (!note.isConnected) return;
+    note.replaceWith(state === "ready" ? film(`/media/${m.id}?converted`) : state === "photo" ? h("img", {src: "/media/" + m.id, alt: ""})
+      : h("div", {class: "gone"}, h("audio", {src: "/media/" + m.id, controls: true}), "There is no picture to show here. Download the file to try it in another app."));
+  };
+  v.addEventListener("error", convert);
+  v.addEventListener("loadedmetadata", () => { if (!v.videoWidth) convert(); });
+  return v;
 }
 
 function big(m) {
   if (m.missing) return gone();
-  if (m.kind === "video") return h("video", {src: "/media/" + m.id, controls: true, autoplay: true, playsinline: true});
+  if (m.kind === "video") return player(m);
   if (m.kind === "audio") return h("audio", {src: "/media/" + m.id, controls: true});
   const save = () => h("a", {href: `/media/${m.id}?download`, download: true}, m.name ? "Download " + m.name : "Download the file to open it");
   if (m.kind === "file") return save();
@@ -82,6 +138,7 @@ function big(m) {
 function show(slides, at = 0) {
   const step = by => { if (slides[at + by]) { at += by; draw(); } };
   const draw = () => {
+    release(viewer);
     const s = slides[at], close = h("button", {class: "plain", onclick: () => viewer.close()}, "Close");
     viewer.replaceChildren(h("div", {class: "view" + (s.media ? "" : " words")},
       s.media && h("div", {class: "stage"}, big(s.media),
@@ -96,7 +153,7 @@ function show(slides, at = 0) {
   if (!viewer.open) viewer.showModal();
 }
 viewer.addEventListener("click", e => { if (e.target === viewer) viewer.close(); });
-viewer.addEventListener("close", () => viewer.replaceChildren());
+viewer.addEventListener("close", () => { release(viewer); viewer.replaceChildren(); });
 
 function fields(list) {
   const joined = new Map();
@@ -145,7 +202,7 @@ function feed(box, load, draw, grid) {
     return rows.length;
   };
   more.addEventListener("click", run);
-  new IntersectionObserver(e => { if (e[0].isIntersecting && !more.hidden && !more.disabled) run(); }, {rootMargin: "800px"}).observe(more);
+  new IntersectionObserver(e => { if (e[0].isIntersecting && !more.hidden && !more.disabled) run(); }, {root: box.closest(".scroll"), rootMargin: "800px"}).observe(more);
   box.after(more);
   return run();
 }
@@ -167,14 +224,12 @@ async function posts(kind) {
     kind === "story" || kind === "reel" ? "grid tall" : "grid");
 }
 
-async function gallery(kind = "all", from = "all") {
-  const box = h("div"), slides = [];
-  const tab = (k, f, name) => h("a", {href: go("gallery", k, f), "aria-current": (k === kind && f === from) && "page"}, name);
-  main.replaceChildren(h("div", {class: "head"}, h("h1", {}, "Media"), h("div", {class: "tabs"},
-    [["all", "Everything"], ["photo", "Photos"], ["video", "Videos"], ["audio", "Voice messages"], ["file", "Files"]].map(([k, name]) => tab(k, from, name))),
-    h("div", {class: "tabs"}, [["all", "All sources"], ["messages", "From messages"], ["posts", "From posts"]].map(([f, name]) => tab(kind, f, name)))), box);
+// A grid of photos, videos and files. query narrows it to a kind, a source or one conversation.
+async function mediaGrid(box, query, first) {
+  const slides = [];
   const count = await feed(box, async before => {
-    const r = await api("gallery", {kind: kind === "all" ? "" : kind, from: from === "all" ? "" : from, before});
+    const r = await api("gallery", {...query, before});
+    if (first && r.counts) first(r.counts);
     return [r.media, r.next];
   }, m => {
     const at = slides.push({media: m, about: () => [h("div", {}, h("h2", {}, m.owner === "m" ? m.title : "Post"), stamp(m.ts)),
@@ -187,8 +242,34 @@ async function gallery(kind = "all", from = "all") {
   if (count === 0) box.append(empty("Nothing here", "No files of this kind are in the backups."));
 }
 
+const SORTS = [["all", "Everything"], ["photo", "Photos"], ["video", "Videos"], ["audio", "Voice messages"], ["file", "Files"]];
+
+async function gallery(kind = "all", from = "all") {
+  const box = h("div");
+  const tab = (k, f, name) => h("a", {href: go("gallery", k, f), "aria-current": (k === kind && f === from) && "page"}, name);
+  main.replaceChildren(h("div", {class: "head"}, h("h1", {}, "Media"), h("div", {class: "tabs"},
+    SORTS.map(([k, name]) => tab(k, from, name))),
+    h("div", {class: "tabs"}, [["all", "All sources"], ["messages", "From messages"], ["posts", "From posts"]].map(([f, name]) => tab(kind, f, name)))), box);
+  await mediaGrid(box, {kind: kind === "all" ? "" : kind, from: from === "all" ? "" : from});
+}
+
+// Everything sent in one conversation.
+async function chatMedia(talk, id, kind = "all") {
+  const mine = visit, t = await api("thread", {id});
+  if (mine !== visit) return;
+  const box = h("div"), tabs = h("div", {class: "tabs"}), scroll = h("div", {class: "scroll wide-scroll", tabindex: 0}, tabs, box);
+  talk.replaceChildren(h("header", {}, h("a", {class: "back", href: go("messages")}, "‹ All"),
+    h("div", {}, h("h2", {}, t.title), h("span", {class: "count"}, "Photos, videos and files in this conversation")),
+    h("a", {class: "plain", href: go("messages", id)}, "Back to the messages")), scroll);
+  await mediaGrid(box, {thread: id, kind: kind === "all" ? "" : kind}, counts => {
+    const total = Object.values(counts).reduce((a, b) => a + b, 0);
+    tabs.replaceChildren(...SORTS.filter(([k]) => k === "all" || k === kind || counts[k]).map(([k, name]) =>
+      h("a", {href: go("messages", id, "media", k), "aria-current": k === kind && "page"}, name, h("span", {class: "count"}, number(k === "all" ? total : counts[k] || 0)))));
+  });
+}
+
 let chats = null;
-async function messages(id, at) {
+async function messages(id, at, kind) {
   main.classList.add("fixed");
   if (!chats || !chats.el.isConnected) {
     const mine = visit, {threads} = await api("threads");
@@ -206,7 +287,8 @@ async function messages(id, at) {
   }
   chats.el.classList.toggle("open", !!id);
   for (const [t, el] of chats.rows) if (t.id === +id) el.setAttribute("aria-current", "page"); else el.removeAttribute("aria-current");
-  if (id) await conversation(chats.talk, id, at); else chats.talk.replaceChildren(empty("Pick a conversation", many(chats.rows.length, "conversation") + " in your backups."));
+  if (id && at === "media") await chatMedia(chats.talk, id, kind);
+  else if (id) await conversation(chats.talk, id, at); else chats.talk.replaceChildren(empty("Pick a conversation", many(chats.rows.length, "conversation") + " in your backups."));
 }
 
 async function conversation(talk, id, at) {
@@ -220,7 +302,7 @@ async function conversation(talk, id, at) {
   const find = h("input", {type: "search", placeholder: "Search here", "aria-label": "Search this conversation"});
   const head = h("header", {}, h("a", {class: "back", href: go("messages")}, "‹ All"),
     h("div", {}, h("h2", {}, t.title), h("span", {class: "count"}, many(t.n, "message") + (group ? ", " + many(t.people.length, "person", "people") : ""))),
-    jump, h("form", {onsubmit: e => { e.preventDefault(); searchIn(); }}, find));
+    h("a", {class: "plain", href: go("messages", id, "media")}, "Media"), jump, h("form", {onsubmit: e => { e.preventDefault(); searchIn(); }}, find));
   const lines = h("div");
   scroll.append(lines);
 
@@ -283,7 +365,6 @@ async function conversation(talk, id, at) {
     let stay = true;
     for (const name of ["wheel", "touchstart", "keydown", "pointerdown"]) scroll.addEventListener(name, () => { stay = false; }, {once: true, passive: true});
     lines.addEventListener("load", () => stay && bottom(), true);
-    lines.addEventListener("loadedmetadata", () => stay && bottom(), true);
   }
 }
 
@@ -297,7 +378,8 @@ function bubble(m, start, group) {
     else if (f.kind === "file" && !f.missing) parts.push(h("a", {class: "bubble", href: `/media/${f.id}?download`, download: true}, "Download " + f.name));
     else parts.push(h("button", {class: "pic" + (f.kind === "sticker" ? " sticker" : ""), "aria-label": `Open ${f.kind}`, disabled: f.missing,
       onclick: () => show(m.media.filter(y => y.kind !== "audio" && y.kind !== "file").map(media => ({media, about: () => [h("h2", {}, m.who), stamp(m.ts), m.text && h("p", {}, linked(m.text))]})),
-        Math.max(0, m.media.filter(y => y.kind !== "audio" && y.kind !== "file").indexOf(f)))}, thumb(f)));
+        Math.max(0, m.media.filter(y => y.kind !== "audio" && y.kind !== "file").indexOf(f)))}, thumb(f),
+      f.kind === "video" && !f.missing && h("span", {class: "badge"}, "Video")));
   }
   if (x.share) parts.push(h("div", {class: "bubble"}, h("div", {class: "shared"}, x.share.owner && h("small", {}, "Shared from " + x.share.owner),
     x.share.text && x.share.text !== x.share.link && h("div", {}, linked(x.share.text)), web(x.share.link))));
@@ -433,6 +515,7 @@ async function route() {
   if (!PAGES[name]) name = "posts";
   visit++;
   if (viewer.open) viewer.close();
+  release(main);
   $("nav").querySelectorAll("a").forEach(a => a.dataset.page === name ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
   if (name !== "messages") { main.classList.remove("fixed"); chats = null; window.scrollTo(0, 0); }
   if (name !== "search") $("find").q.value = "";

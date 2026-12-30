@@ -1,4 +1,5 @@
 FROM python:3.13-alpine
+RUN apk add --no-cache ffmpeg
 RUN pip install --no-cache-dir --no-compile pillow==13.0.0
 WORKDIR /app
 COPY shoebox ./shoebox

@@ -17,9 +17,11 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: pip install pillow==13.0.0
+      - run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends ffmpeg
       - run: python -m unittest discover tests
   image:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t social-shoebox .
+      - run: docker run --rm -v "$PWD/tests:/app/tests:ro" social-shoebox python -m unittest discover tests

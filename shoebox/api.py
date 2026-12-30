@@ -173,6 +173,15 @@ def gallery(db, query, state):
     if kind in ("photo", "video", "audio", "file"):
         where += " AND m.kind=?"
         args.append(kind)
+    chat = _int(query, "thread")
+    counts = None
+    if chat:
+        where += " AND x.thread=?"
+        args.append(chat)
+        if not query.get("before"):
+            counts = {r[0]: r[1] for r in db.execute(
+                "SELECT m.kind, count(*) FROM messages x JOIN media m ON m.owner='m' AND m.ref=x.id "
+                "WHERE x.thread=? AND m.rel IS NOT NULL AND m.kind<>'sticker' GROUP BY 1", (chat,))}
     source = {"messages": "m", "posts": "i"}.get(query.get("from"))
     where += " AND m.owner=?" if source else " AND m.owner IN ('m','i')"
     args += [source] if source else []
@@ -186,7 +195,8 @@ def gallery(db, query, state):
         "LEFT JOIN messages x ON m.owner='m' AND x.id=m.ref LEFT JOIN threads t ON t.id=x.thread "
         "WHERE m.rel IS NOT NULL AND m.kind<>'sticker'" + where + " ORDER BY m.ts DESC, m.id DESC LIMIT ?",
         [*args, PAGE + 1]).fetchall()
-    return {"media": [{"id": r["id"], "kind": r["kind"], "ts": r["ts"], "owner": r["owner"], "ref": r["ref"],
+    return {"counts": counts,
+            "media": [{"id": r["id"], "kind": r["kind"], "ts": r["ts"], "owner": r["owner"], "ref": r["ref"],
                        "thread": r["thread"], "who": r["who"], **({"name": r["base"]} if r["kind"] == "file" else {}),
                        "title": _title(r, owners) if r["owner"] == "m" else ""} for r in rows[:PAGE]],
             "next": _mark(rows[PAGE - 1]) if len(rows) > PAGE else None}
