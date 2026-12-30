@@ -33,7 +33,20 @@ time, .count { font-family: var(--mono); font-size: .78rem; color: var(--soft); 
 #nav a[aria-current] { color: var(--ink); border-bottom-color: var(--stamp); font-weight: 600; }
 #find { display: flex; align-items: center; flex: 0 1 260px; }
 #find input, .filter { width: 100%; padding: .4rem .7rem; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); min-width: 0; }
-#account { align-self: center; max-width: 13rem; padding: .4rem; border: 1px solid var(--line); border-radius: 6px; background: var(--card); }
+#account { position: relative; align-self: center; }
+#account summary { display: grid; min-width: 8rem; max-width: 14rem; padding: .2rem 1.7rem .25rem .7rem; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); font-size: .92rem; line-height: 1.25; list-style: none; position: relative; }
+#account summary::-webkit-details-marker { display: none; }
+#account summary::after { content: "▾"; position: absolute; right: .6rem; top: 50%; translate: 0 -50%; color: var(--soft); }
+#account summary:hover, #account[open] summary { border-color: var(--accent); }
+#account summary small { color: var(--soft); font-size: .72rem; }
+#account summary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu { position: absolute; right: 0; top: calc(100% + 6px); width: max-content; min-width: 16rem; max-width: min(24rem, calc(100vw - 1.4rem)); max-height: 70dvh; overflow-y: auto; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 28px #0003; }
+.menu button { display: grid; width: 100%; padding: .6rem .9rem; text-align: left; background: none; border: 0; border-left: 4px solid transparent; border-bottom: 1px solid var(--line); }
+.menu button:last-child { border-bottom: 0; }
+.menu button:hover { background: var(--bg); }
+.menu button[aria-pressed=true] { background: var(--bg); border-left-color: var(--stamp); }
+.menu strong { font-weight: 600; overflow-wrap: anywhere; }
+.menu span { color: var(--soft); font-size: .84rem; }
 main { max-width: 1240px; margin: 0 auto; padding: 1.25rem 1rem 4rem; outline: none; }
 main.fixed { max-width: none; padding: 0; height: calc(100dvh - 56px); }
 
@@ -156,7 +169,7 @@ dialog:has(.words) { height: auto; width: min(560px, 96vw); }
 @media (max-width: 1020px) { .brand span { display: none; } }
 @media (max-width: 760px) {
   #bar { gap: .6rem; padding: 0 .7rem; }
-  #find { flex: 1; } #account { max-width: 8rem; }
+  #find { flex: 1; } #account summary { min-width: 0; max-width: 9rem; }
   #nav { position: fixed; inset: auto 0 0; height: calc(54px + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom); background: var(--card); border-top: 1px solid var(--line); justify-content: space-around; margin: 0; }
   #nav a { padding: 0 .5rem; font-size: .85rem; border-bottom: 0; }
   #nav a[aria-current] { border-top-color: var(--stamp); }

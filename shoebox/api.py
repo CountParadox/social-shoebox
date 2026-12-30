@@ -27,8 +27,8 @@ def _mark(row):
 
 def _accounts(db, query, column="account"):
     """Limit to one account when the page has one picked."""
-    picked = _int(query, "account")
-    return (" AND %s=?" % column, [picked]) if picked else ("", [])
+    picked = query.get("account")
+    return (" AND %s=(SELECT id FROM accounts WHERE service||'/'||name=?)" % column, [picked]) if picked else ("", [])
 
 
 def _owners(db):
@@ -60,19 +60,20 @@ def _title(row, owners):
 
 def status(db, query, state):
     accounts = [{"id": r["id"], "service": r["service"], "name": r["name"], "profile": json.loads(r["profile"]),
-                 "threads": r["threads"], "messages": r["messages"], "items": r["items"], "records": r["records"]}
+                 "threads": r["threads"], "messages": r["messages"], "items": r["items"], "records": r["records"],
+                 "missing": r["missing"]}
                 for r in db.execute(
                     "SELECT a.*, (SELECT count(*) FROM threads t WHERE t.account=a.id) threads,"
                     "(SELECT coalesce(sum(n),0) FROM threads t WHERE t.account=a.id) messages,"
                     "(SELECT count(*) FROM items i WHERE i.account=a.id) items,"
+                    "(SELECT count(*) FROM media m WHERE m.account=a.id AND m.rel IS NULL) missing,"
                     "(SELECT count(*) FROM records r WHERE r.account=a.id) records FROM accounts a ORDER BY service, name")]
     exports = [{"account": r["account"], "date": r["date"], "files": r["files"], "bytes": r["bytes"], "added": r["added"],
                 "errors": json.loads(r["errors"]), "new": json.loads(r["seen"])}
                for r in db.execute("SELECT * FROM exports ORDER BY date DESC, id DESC")]
-    missing = db.execute("SELECT count(*) FROM media WHERE rel IS NULL").fetchone()[0]
     kinds = [dict(r) for r in db.execute("SELECT kind, account, count(*) n FROM items GROUP BY kind, account")]
     updated = db.execute("SELECT v FROM meta WHERE k='updated'").fetchone()[0]
-    return {"accounts": accounts, "exports": exports, "missing": missing, "kinds": kinds, "updated": updated, **state}
+    return {"accounts": accounts, "exports": exports, "kinds": kinds, "updated": updated, **state}
 
 
 def items(db, query, state):

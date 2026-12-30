@@ -1,7 +1,7 @@
 services:
   shoebox:
     build: .
-    image: social-shoebox:1.0.0
+    image: social-shoebox:1.1.0
     container_name: social-shoebox
     restart: unless-stopped
     ports:
@@ -12,7 +12,8 @@ services:
       SHOEBOX_PASSWORD_FILE: /run/shoebox-password
       SHOEBOX_SCAN_MINUTES: ${SHOEBOX_SCAN_MINUTES:-60}
     volumes:
-      - ${SHOEBOX_EXPORTS_DIR:?set it to the folder that holds your exports}:/exports:ro
+      # To add a second folder, mount it beside this one, such as /exports/messenger. The README shows how.
+      - ${SHOEBOX_EXPORTS_DIR:?set it to the folder that holds your exports}:/exports/main:ro
       - ${SHOEBOX_DATA_DIR:-./data}:/data
       - ${SHOEBOX_PASSWORD_PATH:-./password.txt}:/run/shoebox-password:ro
     # The user that can read your exports. 99:100 is nobody:users, the usual one on Unraid.

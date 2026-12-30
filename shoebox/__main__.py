@@ -1,5 +1,6 @@
 """python -m shoebox           start the server
 python -m shoebox check     compare the index with the exports (prints counts only)
+python -m shoebox layout DIR  describe how the files in DIR are laid out, without names or text
 python -m shoebox demo DIR  write made-up exports to DIR, to try it without your own"""
 import logging
 import os
@@ -18,6 +19,9 @@ def main():
         from .demo import make
         make(sys.argv[2])
         return print("Made-up exports written to", sys.argv[2])
+    if sys.argv[1:2] == ["layout"] and len(sys.argv) == 3:
+        from .layout import main as layout
+        return layout(sys.argv[2])
     if sys.argv[1:] == ["check"]:
         from .check import main as check
         return check(os.environ.get("SHOEBOX_EXPORTS", "/exports"), os.environ.get("SHOEBOX_DATA", "/data"))

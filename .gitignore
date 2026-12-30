@@ -5,3 +5,4 @@ __pycache__/
 *.db
 password.txt
 .env
+docker-compose.override.yml

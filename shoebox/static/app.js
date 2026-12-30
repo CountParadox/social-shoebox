@@ -2,14 +2,14 @@
 // Text from exports only ever goes in as text nodes, never as HTML.
 
 const $ = id => document.getElementById(id);
-const main = $("main"), viewer = $("viewer"), picker = $("account");
+const main = $("main"), viewer = $("viewer"), switcher = $("account");
 const NAV = [["posts", "Posts"], ["messages", "Messages"], ["gallery", "Media"], ["activity", "Activity"], ["backups", "Backups"]];
 const KINDS = {post: ["Post", "Posts"], story: ["Story", "Stories"], reel: ["Reel", "Reels"], video: ["Video", "Videos"],
   photo: ["Photo", "Photos"], album: ["Album photo", "Albums"], archived: ["Archived post", "Archived"],
   profile_photo: ["Profile photo", "Profile photos"], deleted: ["Recently deleted", "Recently deleted"],
   other: ["Other", "Other"], unlisted: ["Unlisted file", "Unlisted files"]};
 const BOXES = {inbox: "", message_requests: "Request", archived_threads: "Archived", filtered_threads: "Filtered", encrypted: "Encrypted"};
-let info = null, visit = 0;
+let info = null, visit = 0, picked = 0;       // picked: the account on show, or 0 for all of them
 
 function h(tag, props, ...kids) {
   const el = document.createElement(tag);
@@ -33,7 +33,7 @@ const stamp = (ts, how = fullDate) => h("time", ts ? {datetime: new Date(ts * 10
 
 async function api(name, query = {}) {
   const params = new URLSearchParams();
-  if (picker.value) params.set("account", picker.value);
+  if (picked) params.set("account", label(info.accounts.find(a => a.id === picked)));
   for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== null && v !== "") params.set(k, v);
   const answer = await fetch("/api/" + name + "?" + params);
   if (answer.status === 401) { location.replace("/login" + location.hash); return new Promise(() => {}); }
@@ -115,10 +115,11 @@ function aboutItem(item) {
   return () => [h("div", {}, h("h2", {}, (KINDS[item.kind] || KINDS.other)[0]), stamp(item.ts)),
     item.text && h("p", {}, linked(item.text)), item.place && h("p", {}, "At " + item.place),
     fields([...item.fields, ...(item.lat ? [["Location", `${item.lat}, ${item.lon}`]] : []),
-      ...(info.accounts.length > 1 && account ? [["From", service(account)]] : [])])];
+      ...(!picked && info.accounts.length > 1 && account ? [["From", service(account)]] : [])])];
 }
 
-const service = a => (a.service === "facebook" ? "Facebook" : "Instagram") + " · " + (a.profile.username || a.profile.name || a.name);
+const maker = a => a.service === "facebook" ? "Facebook" : "Instagram", person = a => a.profile.username || a.profile.name || a.name;
+const service = a => maker(a) + " · " + person(a);
 const slidesOf = item => (item.media.length ? item.media : [null]).map(media => ({media, about: aboutItem(item)}));
 
 // Loads page after page into a container, with a heading for each month.
@@ -152,9 +153,9 @@ function feed(box, load, draw, grid) {
 // -- pages ------------------------------------------------------------------------------------
 async function posts(kind) {
   const counts = {};
-  for (const k of info.kinds) if (!picker.value || k.account === +picker.value) counts[k.kind] = (counts[k.kind] || 0) + k.n;
+  for (const k of info.kinds) if (!picked || k.account === picked) counts[k.kind] = (counts[k.kind] || 0) + k.n;
   const kinds = Object.keys(KINDS).filter(k => counts[k]);
-  if (!kinds.length) return main.replaceChildren(empty("No posts yet", "They appear here once an export with posts is in the backup folder."));
+  if (!kinds.length) return main.replaceChildren(picked ? empty("No posts in this account", "Its backups hold messages or activity only.") : empty("No posts yet", "They appear here once an export with posts is in the backup folder."));
   if (!counts[kind]) kind = kinds[0];
   const box = h("div");
   main.replaceChildren(h("div", {class: "head"}, h("h1", {}, KINDS[kind][1]), h("div", {class: "tabs"}, kinds.map(k =>
@@ -194,9 +195,9 @@ async function messages(id, at) {
     if (mine !== visit) return;
     if (!threads.length) { main.classList.remove("fixed"); return main.replaceChildren(empty("No messages yet", "They appear here once an export with messages is in the backup folder.")); }
     const list = h("div"), filter = h("input", {class: "filter", type: "search", placeholder: "Find a conversation", "aria-label": "Find a conversation"});
-    const preview = t => (t.mine ? "You: " : "") + (t.text || {photo: "Photo", video: "Video", audio: "Voice message", sticker: "Sticker", file: "File", link: "Shared a link"}[t.media] || "Message");
+    const preview = t => !t.n ? "No messages in the backup" : (t.mine ? "You: " : "") + (t.text || {photo: "Photo", video: "Video", audio: "Voice message", sticker: "Sticker", file: "File", link: "Shared a link"}[t.media] || "Message");
     const rows = threads.map(t => [t, h("a", {class: "chat", href: go("messages", t.id)}, h("strong", {}, t.title), stamp(t.last, shortDate),
-      h("span", {}, BOXES[t.box] !== "" && (BOXES[t.box] || t.box) + " · ", preview(t)))]);
+      h("span", {}, !picked && info.accounts.length > 1 && maker(info.accounts.find(a => a.id === t.account)) + " · ", BOXES[t.box] !== "" && (BOXES[t.box] || t.box) + " · ", preview(t)))]);
     filter.addEventListener("input", () => rows.forEach(([t, el]) => { el.hidden = !t.title.toLowerCase().includes(filter.value.trim().toLowerCase()); }));
     list.append(...rows.map(r => r[1]));
     const talk = h("section", {class: "talk"});
@@ -271,6 +272,7 @@ async function conversation(talk, id, at) {
     if (scroll.scrollTop < 500) older();
     if (scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 500) newer();
   }, {passive: true});
+  if (!t.n) lines.append(empty("No messages here", "The backup lists this conversation without any messages."));
   talk.replaceChildren(head, scroll);
   const target = at && lines.querySelector(`[data-id="${+at}"]`);
   if (target) { target.classList.add("hit"); target.scrollIntoView({block: "center"}); }
@@ -361,6 +363,8 @@ async function search(q = "", kind = "") {
   const tabs = [["", "All", total], ["message", "Messages", first.counts.message || 0], ["item", "Posts", first.counts.item || 0], ["record", "Activity", first.counts.record || 0]];
   main.replaceChildren(h("div", {class: "head"}, h("h1", {}, "Results for “" + q + "”"), h("div", {class: "tabs"}, tabs.map(([k, name, n]) =>
     h("a", {href: go("search", q, k), "aria-current": k === kind && "page"}, name, h("span", {class: "count"}, number(n)))))), box);
+  if (picked && info.accounts.length > 1) box.before(h("p", {}, `Only in ${service(info.accounts.find(a => a.id === picked))}. `,
+    h("button", {class: "plain", onclick: () => choose(0)}, "Search every account")));
   if (!first.results.length) return box.append(empty("Nothing found", "Every word has to be in the same message or post."));
   let batch = first;
   await feed(box, async before => { if (before) batch = await api("search", {q, kind, before}); return [batch.results, batch.next]; }, r => hit(r, q), "rows");
@@ -368,7 +372,8 @@ async function search(q = "", kind = "") {
 
 async function backups() {
   info = await api("status");
-  const problems = info.exports.flatMap(e => e.errors.map(([file, why]) => [e.date, file, why])), sum = key => info.accounts.reduce((n, a) => n + a[key], 0);
+  const shown = info.accounts.filter(a => !picked || a.id === picked), sent = info.exports.filter(e => !picked || e.account === picked);
+  const problems = sent.flatMap(e => e.errors.map(([file, why]) => [e.date, file, why])), sum = key => shown.reduce((n, a) => n + a[key], 0);
   const check = h("button", {class: "plain", disabled: info.working, onclick: async () => {
     check.disabled = true; check.textContent = "Checking…";
     await fetch("/api/check", {method: "POST"});
@@ -379,11 +384,11 @@ async function backups() {
     await fetch("/logout", {method: "POST"}); location.replace("/login"); }}, "Sign out")),
     info.error && h("p", {}, "The last check didn't work, so this is the previous view. Is the backup folder there?"),
     info.waiting > 0 && h("p", {}, many(info.waiting, "new export") + " still being copied in. The next check picks it up."),
-    h("div", {class: "facts"}, [[info.exports.length, "exports"], [sum("messages"), "messages"], [sum("items"), "posts and stories"], [sum("records"), "activity records"], [info.missing, "files named but not in the backups"]]
+    h("div", {class: "facts"}, [[sent.length, "exports"], [sum("messages"), "messages"], [sum("items"), "posts and stories"], [sum("records"), "activity records"], [sum("missing"), "files named but not in the backups"]]
       .map(([n, name]) => h("div", {}, h("b", {}, number(n)), h("span", {}, name)))),
     h("p", {}, "Exports are merged here without duplicates, and nothing in them is ever changed. Last checked ", stamp(Date.parse(info.checked) / 1000), "."),
     h("div", {class: "rows wide"}, h("table", {}, h("thead", {}, h("tr", {}, ["Export", "Account"].map(x => h("th", {}, x)), ["Files", "Size", "New messages", "New posts", "New activity"].map(x => h("th", {class: "num"}, x)))),
-      h("tbody", {}, info.exports.map(e => h("tr", {}, h("td", {}, e.date), h("td", {}, service(info.accounts.find(a => a.id === e.account))),
+      h("tbody", {}, sent.map(e => h("tr", {}, h("td", {}, e.date), h("td", {}, service(info.accounts.find(a => a.id === e.account))),
         [number(e.files), bytes(e.bytes), ...["messages", "posts", "records"].map(k => number(e.new[k] || 0))].map(x => h("td", {class: "num"}, x))))))),
     problems.length > 0 && h("details", {}, h("summary", {}, many(problems.length, "file") + " couldn't be read"),
       h("dl", {}, problems.map(([date, file, why]) => [h("dt", {}, date), h("dd", {}, `${file} (${why})`)]))),
@@ -393,12 +398,35 @@ async function backups() {
 // -- start ------------------------------------------------------------------------------------
 const PAGES = {posts, messages, gallery, activity, search, backups};
 
+// Accounts are remembered by name: their numbers change when the index is rebuilt.
+const label = a => a.service + "/" + a.name;
+const holds = a => [[a.messages, "message"], [a.items, "post"], [a.records, "activity record"]].filter(x => x[0]).map(([n, one]) => many(n, one)).join(", ") || "Empty";
+
 function accounts() {
-  const now = picker.value || sessionStorage.getItem("account") || "";
-  picker.replaceChildren(h("option", {value: ""}, "All accounts"), ...info.accounts.map(a => h("option", {value: a.id}, service(a))));
-  picker.value = info.accounts.some(a => String(a.id) === now) ? now : "";
-  picker.hidden = info.accounts.length < 2;
+  const saved = localStorage.getItem("account"), size = a => a.messages + a.items + a.records;
+  const now = info.accounts.find(a => label(a) === saved) || (saved !== "all" && [...info.accounts].sort((a, b) => size(b) - size(a))[0]);
+  picked = now ? now.id : 0;
+  const line = (id, name, small) => h("button", {"aria-pressed": String(id === picked), onclick: () => choose(id)}, h("strong", {}, name), h("span", {}, small));
+  switcher.hidden = info.accounts.length < 2;
+  switcher.firstElementChild.replaceChildren(...(now ? [h("small", {}, maker(now)), h("span", {}, person(now))] : [h("small", {}, "Showing"), h("span", {}, "All accounts")]));
+  switcher.firstElementChild.setAttribute("aria-label", "Switch account. Now showing " + (now ? service(now) : "all accounts"));
+  switcher.lastElementChild.replaceChildren(...info.accounts.map(a => line(a.id, service(a), holds(a))), line(0, "All accounts together", many(info.accounts.length, "account")));
 }
+
+function choose(id) {
+  const account = info.accounts.find(a => a.id === id), at = location.hash;
+  localStorage.setItem("account", account ? label(account) : "all");
+  accounts();
+  switcher.open = false;
+  chats = null;
+  main.replaceChildren();
+  // An open conversation or list may not be in this account, so go to the top of the section. A section with nothing in it leads to messages.
+  const name = at.replace(/^#\/?/, "").split("/")[0] || "posts", none = {posts: "items", activity: "records"}[name];
+  const to = name === "search" ? at : go(account && none && !account[none] && account.messages ? "messages" : name);
+  if (to === at) route(); else location.hash = to;
+}
+document.addEventListener("click", e => { if (!switcher.contains(e.target)) switcher.open = false; });
+switcher.addEventListener("keydown", e => { if (e.key === "Escape") { switcher.open = false; switcher.firstElementChild.focus(); } });
 
 async function route() {
   let [name, ...rest] = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
@@ -419,7 +447,6 @@ async function route() {
 async function start() {
   $("nav").append(...NAV.map(([key, name]) => h("a", {href: go(key), "data-page": key}, name)));
   $("find").addEventListener("submit", e => { e.preventDefault(); location.hash = go("search", e.target.q.value.trim()); });
-  picker.addEventListener("change", () => { sessionStorage.setItem("account", picker.value); chats = null; main.replaceChildren(); route(); });
   info = await api("status");
   while (info.building) {
     main.replaceChildren(info.error ? empty("No backups found", "Check that the backup folder is mounted and holds an export folder.")
@@ -429,6 +456,7 @@ async function start() {
   }
   accounts();
   window.addEventListener("hashchange", route);
-  route();
+  const first = info.accounts.find(a => a.id === picked);
+  if (!location.hash && first && !first.items && first.messages) location.replace(go("messages")); else route();
 }
 start().catch(() => main.replaceChildren(empty("Can't reach the server", "Reload to try again.")));

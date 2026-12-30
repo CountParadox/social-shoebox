@@ -206,6 +206,39 @@ def facebook(base, name):
     return f
 
 
+def secret(who, ts, text="", kind="text", uris=(), unsent=False, reactions=()):
+    return {"isUnsent": unsent, "media": [{"uri": u} for u in uris], "reactions": [{"actor": a, "reaction": r} for a, r in reactions],
+            "senderName": who, **({"text": text} if text else {}), "timestamp": int(ts * 1000), "type": kind}
+
+
+def encrypted(base, name="messages", me=OWNER, late=False):
+    """Messenger's own download of encrypted chats. Its text is plain UTF-8."""
+    f, (maya, tomas, zoe, kenji) = Folder(base, name), FRIENDS
+
+    def chat(title, people, messages):
+        f.put(title + ".json", json.dumps({"participants": people, "threadName": title, "messages": messages[::-1]},
+                                          ensure_ascii=False, indent=2).encode())
+
+    f.photo("media/701.png", 701)
+    f.clip("media/702 clip.mp4")
+    f.voice("media/703.wav")
+    # Carries on from the chat in the Facebook export, which already has the first message.
+    chat("Zoë Testcase_%d" % (4 if late else 1), [zoe, me], [
+        secret(zoe, START + 40 * DAY, "Found you on here too"),
+        secret(me, START + 43 * DAY, "This one is encrypted 🔒", reactions=[(zoe, "❤")]),
+        secret(zoe, START + 43 * DAY + 60, kind="media", uris=["./media/701.png", "./media/702 clip.mp4"]),
+        secret(me, START + 43 * DAY + 90, kind="media", uris=["./media/703.wav"]),
+        secret(zoe, START + 43 * DAY + 95, zoe + " unsent a message", unsent=True),
+        secret(me, START + 43 * DAY + 99, kind="media", uris=["./media/lost.jpg"])]
+        + ([secret(zoe, START + 60 * DAY, "Written after the first download")] if late else []))
+    chat("Ines Mockup_2", [me, "Ines Mockup"], [secret("Ines Mockup", START + 44 * DAY + i * 600, "Encrypted line %d" % (i + 1)) for i in range(80)])
+    # Two chats with the same people: only their messages tell them apart.
+    chat("Trip planning_%d" % (7 if late else 3), [me, maya, tomas], [secret(tomas, START + 45 * DAY, "Trains or a car?")])
+    chat("Quiz night_%d" % (3 if late else 7), [me, maya, tomas], [secret(maya, START + 46 * DAY, "Team name ideas?")])
+    chat("Kenji Fixture_8", [me, kenji], [])
+    return f
+
+
 def make(base):
     if os.path.exists(base) and os.listdir(base):
         raise SystemExit("Choose an empty folder")
@@ -214,6 +247,7 @@ def make(base):
     instagram_day(ig, "instagram-robin.sample-2023-12-15-bbbb2222", 31, "Boots or trainers tomorrow?")
     instagram_day(ig, "instagram-robin.sample-2023-12-16-cccc3333", 32, "Made it to the top 🏔️")
     facebook(fb, "facebook-robinsample-2024-01-02-dddd4444")
+    encrypted(os.path.join(base, "messenger"))
     return base
 
 

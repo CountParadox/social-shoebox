@@ -16,6 +16,7 @@ import threading
 import time
 
 from . import __version__, db as store, exports, readers
+from .readers import encrypted
 
 log = logging.getLogger("shoebox")
 
@@ -33,9 +34,8 @@ class Writer:
 
     def __init__(self, db, export):
         self.db, self.export = db, export
-        db.execute("INSERT OR IGNORE INTO accounts(service, name) VALUES(?,?)", (export.service, export.account))
-        self.account = db.execute("SELECT id FROM accounts WHERE service=? AND name=?",
-                                  (export.service, export.account)).fetchone()[0]
+        self.claimed, self.owner = set(), encrypted.owner(export) if export.encrypted else ""
+        self.account = self._account()
         self.id = db.execute(
             "INSERT INTO exports(account, name, date, signature, files, bytes, added) VALUES(?,?,?,?,?,?,?)",
             (self.account, export.name, export.date, export.signature, len(export.files),
@@ -48,10 +48,28 @@ class Writer:
         self.threads = {}
 
     def run(self):
+        if self.owner:
+            self.on_owner({"names": [self.owner], "profile": {}})
+        self.known = collections.defaultdict(list)       # who is in each chat this account already has
+        if self.export.encrypted:
+            for r in self.db.execute("SELECT id, people FROM threads WHERE account=? ORDER BY id", (self.account,)):
+                self.known[frozenset(json.loads(r["people"])) - {self.owner}].append(r["id"])
         for event, data in readers.read(self.export, self._error):
             getattr(self, "on_" + event)(data)
         self.db.execute("UPDATE exports SET errors=?, seen=? WHERE id=?",
                         (dumps(self.errors), dumps(self.new), self.id))
+
+    def _account(self):
+        """This export's account. Encrypted chats join the Facebook account of the same person."""
+        name = self.owner or self.export.account
+        if self.owner:
+            same = [r["id"] for r in self.db.execute("SELECT id, owners FROM accounts WHERE service=?",
+                                                     (self.export.service,)) if self.owner in json.loads(r["owners"])]
+            if len(same) == 1:
+                return same[0]
+        self.db.execute("INSERT OR IGNORE INTO accounts(service, name) VALUES(?,?)", (self.export.service, name))
+        return self.db.execute("SELECT id FROM accounts WHERE service=? AND name=?",
+                               (self.export.service, name)).fetchone()[0]
 
     def _error(self, rel, err):
         # The type only: an error's own text can quote what was in the file.
@@ -80,7 +98,40 @@ class Writer:
         self.db.execute("UPDATE accounts SET owners=?, profile=? WHERE id=?",
                         (dumps(names), dumps(profile), self.account))
 
+    def _same_chat(self, data):
+        """The chat an encrypted one continues: same people, and shared messages if several fit."""
+        others = set(data["participants"]) - {self.owner}
+        if not others or any(p.lower() == "facebook user" for p in others):
+            return None                   # deleted accounts all share that name
+        fits = [ref for ref in self.known[frozenset(others)] if ref not in self.claimed]
+        if len(fits) < 2:
+            return fits[0] if fits else None
+        times = [t for t in data["times"] if t]
+        shared = {ref: self.db.execute("SELECT count(*) FROM messages WHERE thread=? AND ts IN (%s)" % ",".join(
+            "?" * len(times)), [ref, *times]).fetchone()[0] for ref in fits}
+        best = max(fits, key=shared.get)
+        return best if shared[best] else None
+
     def on_thread(self, data):
+        if self.export.encrypted:
+            same = self._same_chat(data)
+            if same:
+                self.threads[data["key"]] = same
+                self.claimed.add(same)
+                return
+            # The number at the end of a file name can differ in the next download, so the name isn't an
+            # identity. If it is taken by another chat, use a free one.
+            key, extra = data["key"], 1
+            while self.db.execute("SELECT 1 FROM threads WHERE account=? AND key=?", (self.account, data["key"])).fetchone():
+                extra += 1
+                data = {**data, "key": "%s (%d)" % (key, extra)}
+            self._add_thread(data)
+            self.threads[key] = self.threads[data["key"]]
+            self.claimed.add(self.threads[key])
+            return
+        self._add_thread(data)
+
+    def _add_thread(self, data):
         self.db.execute(
             "INSERT INTO threads(account, key, title, box, people) VALUES(?,?,?,?,?) ON CONFLICT(account, key) "
             "DO UPDATE SET title=CASE WHEN excluded.title<>'' THEN excluded.title ELSE title END, "
@@ -303,6 +354,10 @@ class Index:
                     del found[e.name]
             fresh = ready
         gone = [n for n in known if n not in found]
+        for top in {n.split(os.sep)[0] for n in gone}:
+            # An empty folder where exports were is most likely a share that isn't mounted right now.
+            if top != "." and os.path.isdir(os.path.join(self.base, top)) and not os.listdir(os.path.join(self.base, top)):
+                raise FileNotFoundError("a folder with exports is empty")
         if gone and not found:
             # An unmounted share looks like every export was deleted. Keep what we have.
             raise FileNotFoundError("no exports found")
@@ -310,14 +365,17 @@ class Index:
             self.names = names
         rebuild = not self.path or gone or any(
             known[n] != found[n].signature for n in known if n in found)
+        # Encrypted chats are read last, so another Facebook export after them means starting over.
+        rebuild = rebuild or any(e.service == "facebook" and not e.encrypted for e in fresh) and any(
+            found[n].encrypted for n in known)
         if rebuild:
-            self._build(sorted(found.values(), key=lambda e: (e.date, e.name)))
+            self._build(sorted(found.values(), key=exports.order))
             return True
         if fresh:
             db = store.connect(self.path)
             try:
                 db.execute("BEGIN IMMEDIATE")
-                for export in sorted(fresh, key=lambda e: (e.date, e.name)):
+                for export in sorted(fresh, key=exports.order):
                     log.info("Adding %s", export.name)
                     Writer(db, export).run()
                 finish(db)

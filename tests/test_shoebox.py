@@ -78,8 +78,8 @@ class Merge(Base):
         index = self.index()
         status = self.ask(index, "status")
         self.assertEqual({a["service"]: (a["threads"], a["messages"]) for a in status["accounts"]},
-                         {"instagram": (4, 172), "facebook": (2, 4)})
-        self.assertEqual(status["missing"], 1)
+                         {"instagram": (4, 172), "facebook": (5, 91)})
+        self.assertEqual([a["missing"] for a in status["accounts"]], [1, 1])
         self.assertEqual([e["errors"] for e in status["exports"] if e["errors"]],
                          [[["logged_information/broken.json", "JSONDecodeError"]]])
         chat = self.ask(index, "thread", id=self.thread(index, "Maya Example")["id"])
@@ -162,6 +162,96 @@ class Merge(Base):
         self.assertEqual(fingerprint(self.exports), before)
 
 
+class Encrypted(Base):
+    """Messenger's separate download of end-to-end encrypted chats."""
+
+    def lines(self, index, title):
+        return self.ask(index, "thread", id=self.thread(index, title)["id"])["messages"]
+
+    def alone(self):
+        shutil.rmtree(os.path.join(self.exports, "facebook"))
+
+    def test_joins_the_facebook_account_and_chat(self):
+        index = self.index()
+        self.assertEqual([a["service"] for a in self.ask(index, "status")["accounts"]], ["facebook", "instagram"])
+        chat = self.lines(index, "Zoë Testcase")
+        self.assertEqual([m["text"] for m in chat].count("Found you on here too"), 1)
+        self.assertEqual(len(chat), 8)
+        self.assertEqual([m["kind"] for x in chat for m in x["media"]], ["photo", "photo", "video", "audio", "photo"])
+        self.assertEqual([m["missing"] for x in chat for m in x["media"]], [False] * 4 + [True])
+        self.assertTrue(chat[-2]["extra"]["unsent"])
+        self.assertTrue(next(m for m in chat if "encrypted 🔒" in m["text"])["mine"])
+
+    def test_works_without_a_facebook_export(self):
+        self.alone()
+        index = self.index()
+        found = self.ask(index, "status")["accounts"][0]
+        self.assertEqual((found["service"], found["name"], found["threads"], found["messages"]),
+                         ("facebook", "Robin Sample", 5, 88))
+        self.assertEqual(self.thread(index, "Zoë Testcase")["box"], "encrypted")
+        self.assertTrue(any(m["mine"] for m in self.lines(index, "Zoë Testcase")))
+
+    def test_a_facebook_export_that_comes_later_joins_up(self):
+        parked = os.path.join(self.temp, "parked")
+        shutil.move(os.path.join(self.exports, "facebook"), parked)
+        index = self.index()
+        shutil.move(parked, os.path.join(self.exports, "facebook"))
+        self.assertTrue(index.update())
+        fresh = self.index(os.path.join(self.temp, "other"))
+        strip = lambda s: [{k: v for k, v in a.items() if k != "id"} for a in s["accounts"]]
+        self.assertEqual(strip(self.ask(index, "status")), strip(self.ask(fresh, "status")))
+        self.assertEqual(len(self.ask(index, "status")["accounts"]), 2)
+
+    def test_a_second_download_adds_only_what_is_new(self):
+        self.alone()
+        index = self.index()
+        demo.encrypted(os.path.join(self.exports, "messenger-later"), late=True)
+        self.assertTrue(index.update())
+        found = self.ask(index, "status")["accounts"][0]
+        # The empty chat has the same people in both; nothing is there twice.
+        self.assertEqual((found["threads"], found["messages"]), (5, 89))
+        self.assertEqual([m["text"] for m in self.lines(index, "Trip planning")], ["Trains or a car?"])
+        self.assertEqual([m["text"] for m in self.lines(index, "Quiz night")], ["Team name ideas?"])
+
+    def test_media_leads_back_to_the_chat(self):
+        index = self.index()
+        found = [m for m in self.ask(index, "gallery", account="facebook/robinsample", **{"from": "messages"})["media"] if m["ts"] > demo.START + 43 * demo.DAY]
+        self.assertEqual(len(found), 3)      # the file that was lost has nothing to show
+        for m in found:
+            chat = self.ask(index, "thread", id=m["thread"], around=m["ref"])
+            self.assertIn(m["id"], [x["id"] for y in chat["messages"] if y["id"] == m["ref"] for x in y["media"]])
+
+    def test_an_unmounted_folder_keeps_its_chats(self):
+        index = self.index()
+        shutil.rmtree(os.path.join(self.exports, "messenger"))
+        os.mkdir(os.path.join(self.exports, "messenger"))
+        self.assertFalse(index.update())
+        self.assertTrue(index.state["error"])
+        self.assertEqual(self.thread(index, "Trip planning")["n"], 1)
+
+    def test_a_file_that_is_not_a_chat_is_listed(self):
+        with open(os.path.join(self.exports, "messenger", "messages", "notes.json"), "w") as handle:
+            handle.write("{}")
+        errors = [e for x in self.ask(self.index(), "status")["exports"] for e in x["errors"]]
+        self.assertIn(["notes.json", "ValueError"], errors)
+
+
+class Accounts(Base):
+    def test_each_view_can_be_kept_to_one_account(self):
+        index = self.index()
+        every = lambda name, key, **q: self.ask(index, name, **q)[key]
+        for name, key in (("threads", "threads"), ("items", "items"), ("groups", "groups"), ("gallery", "media")):
+            one, other = (every(name, key, account=a) for a in ("facebook/robinsample", "instagram/robin.sample"))
+            self.assertTrue(one and other, name)
+            if name in ("threads", "items"):
+                self.assertEqual(len({x["account"] for x in one}), 1)
+                self.assertFalse({x["id"] for x in one} & {x["id"] for x in other})
+        count = lambda **q: sum(self.ask(index, "search", q="encrypted", **q)["counts"].values())
+        self.assertGreater(count(account="facebook/robinsample"), 80)
+        self.assertEqual(count(account="instagram/robin.sample"), 0)
+        self.assertEqual(self.ask(index, "threads", account="facebook/nobody")["threads"], [])
+
+
 class Reading(Base):
     def test_posts(self):
         index = self.index()
@@ -239,9 +329,25 @@ class Check(Base):
         with contextlib.redirect_stdout(out):
             check.main(self.exports, self.data)
         self.assertIn("172 messages in the files, 171 distinct, 172 in the index", out.getvalue())
+        self.assertIn("encrypted chat downloads: 1", out.getvalue())
         self.assertNotIn("Maya", out.getvalue())
         self.assertNotIn("robin", out.getvalue().lower())
         self.assertTrue(os.path.exists(path))
+
+
+    def test_layout_shows_fields_and_no_content(self):
+        import contextlib
+        import io
+        from shoebox import layout
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            layout.main(os.path.join(self.exports, "messenger"))
+        text = out.getvalue()
+        self.assertIn("encrypted chat downloads: 1", text)
+        self.assertIn(".messages[].senderName str 88", text)
+        self.assertIn("media 3", text)
+        for word in ("Robin", "Zo", "Ines", "Trip", "clip", "encrypted 🔒", "Quiz"):
+            self.assertNotIn(word, text)
 
 
 class Web(Base):

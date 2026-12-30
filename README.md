@@ -17,8 +17,9 @@ Everyone and everything in these pictures is made up.
 ## What it does
 
 - **Posts and stories** by month, with captions, places, carousels and video.
-- **Messages** as conversations, with photos, videos, voice messages, shared posts, reactions and calls. Jump to a
+- **Messages** as conversations, end-to-end encrypted Messenger chats included, with photos, videos, voice messages, shared posts, reactions and calls. Jump to a
   month, or search inside one conversation.
+- **One account at a time.** Switch between accounts at the top of the page, or show all of them together.
 - **Media**: every photo, video and voice message in one place, each linked to the message or post it came from.
 - **Activity**: likes, comments, followers, saved posts, searches, logins and every other file in the export. A file
   it has never seen before still shows up, as a labelled list.
@@ -51,6 +52,17 @@ social-media/
     └── facebook-yourname-2026-01-02-IjKl9012/
 ```
 
+### Encrypted Messenger chats
+
+Meta leaves end-to-end encrypted chats out of the normal export. Messenger has a separate download for them, in its
+settings for encrypted chats. Unpacked, it is a folder with one JSON file for each chat and a `media` folder. Put it
+anywhere under your exports folder, under any name.
+
+It joins the Facebook account that belongs to the same person, and each chat continues the one with the same people in your
+Facebook export. Without a Facebook export it is an account of its own.
+
+### Start it
+
 With Docker Compose:
 
 ```sh
@@ -62,6 +74,15 @@ SHOEBOX_EXPORTS_DIR=/path/to/social-media docker compose up -d --build
 ```
 
 Then open port 8080 and sign in as `admin`.
+
+If some exports are in another folder, mount it beside the first one with a `docker-compose.override.yml`:
+
+```yaml
+services:
+  shoebox:
+    volumes:
+      - /path/to/messenger-download:/exports/messenger:ro
+```
 
 To look around with made-up data first:
 
@@ -93,12 +114,16 @@ The Compose file also reads `SHOEBOX_EXPORTS_DIR`, `SHOEBOX_DATA_DIR`, `SHOEBOX_
 
 To check that everything arrived, run `python3 -m shoebox check` where it runs (in Docker:
 `docker exec social-shoebox python -m shoebox check`). It compares the exports with the index and prints counts only.
+If something isn't read as it should be, `python3 -m shoebox layout FOLDER` describes the files without any names or text,
+so you can put the result in an issue.
 
 ## What it doesn't do
 
 - It doesn't read exports in HTML format, or ones still in a ZIP file.
 - Likes and saved posts are links. Meta doesn't include other people's photos in your export.
 - If you change your Instagram username, later exports show as a second account.
+- Emptying a folder that held exports doesn't remove them from the view, because an unmounted share looks the same. Delete
+  the folder itself, or the index in the data folder.
 - Meta changes the format without notice. Files that can't be read are listed on the Backups page.
 
 ## How it works

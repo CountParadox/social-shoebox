@@ -1,5 +1,6 @@
 """Conversations. Instagram and Facebook share this format, plus Messenger's end-to-end one."""
 import os
+import posixpath
 import re
 
 from ..text import seconds
@@ -23,6 +24,11 @@ def is_thread(data):
     return isinstance(data, dict) and isinstance(data.get("messages"), list) and "participants" in data
 
 
+def people(data):
+    names = [p.get("name", "") if isinstance(p, dict) else str(p) for p in data["participants"]]
+    return [n for n in names if n]
+
+
 def read_thread(rel, data):
     parts = rel.split("/")
     folder = parts[-2] if len(parts) > 1 else "conversation"
@@ -31,15 +37,23 @@ def read_thread(rel, data):
         folder = os.path.splitext(parts[-1])[0]
     number = re.search(r"_(\d{6,})$", folder)
     key = number.group(1) if number else folder
-    people = [p.get("name", "") if isinstance(p, dict) else str(p) for p in data["participants"]]
     title = data.get("title") or (re.sub(r"_\d+$", "", data["threadName"]) if encrypted else "")
     box = parts[-3] if len(parts) > 2 and not encrypted else "encrypted" if encrypted else "inbox"
-    yield "thread", {"key": key, "title": title, "box": box,
-                     "participants": [p for p in people if p]}
+    head = {"key": key, "title": title, "box": box, "participants": people(data)}
+    if encrypted:
+        every = max(1, len(data["messages"]) // 300)
+        head["times"] = [seconds(m.get("timestamp")) for m in data["messages"][::every] if isinstance(m, dict)]
+    yield "thread", head
     # Files list the newest message first; oldest first keeps equal timestamps in order.
     for raw in reversed(data["messages"]):
         if isinstance(raw, dict):
-            yield "message", dict(_message(raw), thread=key)
+            message = dict(_message(raw), thread=key)
+            if encrypted:
+                # These name files relative to the chat's own folder, as "./media/...".
+                for m in message["media"]:
+                    if "://" not in m["uri"]:
+                        m["uri"] = posixpath.normpath(posixpath.join(posixpath.dirname(rel), m["uri"]))
+            yield "message", message
 
 
 def _message(raw):
@@ -68,7 +82,9 @@ def _message(raw):
         extra["call"] = raw["call_duration"]
     if raw.get("is_unsent") or raw.get("isUnsent"):
         extra["unsent"] = True
-    if NOISE.match(text):
+        # Encrypted chats put "... unsent a message" in the text.
+        extra.update({"note": True} if raw.get("isUnsent") and text else {})
+    if NOISE.match(text) or raw.get("type") == "placeholder" and text:
         extra["note"] = True
     if (media or "share" in extra) and SENT.match(text):
         text, extra["sent"] = "", text

@@ -1,4 +1,6 @@
-"""Compare the index with the exports. Prints counts only, never names or text."""
+"""Compare the index with the exports. Prints counts only, never names or text.
+
+Without an index yet, it makes one first. That is a way to try new exports before the server gets them."""
 import collections
 import json
 import os
@@ -11,9 +13,12 @@ def main(base, data):
     index = Index.__new__(Index)          # look at the index as it is; build and remove nothing
     index.path = max((os.path.join(data, n) for n in os.listdir(data)
                       if n.startswith("index-") and n.endswith(".db")), default=None)
+    if not index.path:
+        index = Index(base, data)
+        index.update(first=True)
     db = index.open()
     if not db:
-        raise SystemExit("There is no index yet. Start Social Shoebox first.")
+        raise SystemExit("No exports could be read (%s)." % (index.state["error"] or "unknown reason"))
     one = lambda sql, *args: db.execute(sql, args).fetchone()[0]
     known = {r["name"]: r for r in db.execute("SELECT * FROM exports")}
     raw, distinct, files, errors, lost = collections.Counter(), collections.defaultdict(set), collections.Counter(), 0, 0
@@ -32,7 +37,7 @@ def main(base, data):
             if isinstance(value, dict) and isinstance(value.get("messages"), list) and "participants" in value:
                 for m in value["messages"]:
                     raw[export.service] += 1
-                    distinct[export.service].add((rel.split("/")[-2][-16:], m.get("timestamp_ms") or m.get("timestamp"),
+                    distinct[export.service].add((rel if export.encrypted else rel.split("/")[-2][-16:], m.get("timestamp_ms") or m.get("timestamp"),
                                                   m.get("content") or m.get("text")))
     print("exports: %d, not in the index yet: %d" % (len(known), lost))
     print("files that aren't valid JSON: %d, files skipped: %d" % (
@@ -49,6 +54,8 @@ def main(base, data):
                                                       "WHERE a.service=? AND m.rel IS NULL", service)))
     kinds = db.execute("SELECT kind, count(*) FROM items GROUP BY kind ORDER BY kind").fetchall()
     print("kinds: " + ", ".join("%s %d" % tuple(r) for r in kinds))
+    print("accounts: %d; encrypted chat downloads: %d" % (
+        one("SELECT count(*) FROM accounts"), sum(e.encrypted for e in exports.find(base))))
     print("accounts whose owner isn't known: %d" % one(
         "SELECT count(*) FROM accounts WHERE owners='[]' AND json_extract(profile,'$.guess') IS NULL"))
     db.close()
