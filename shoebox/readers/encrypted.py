@@ -12,11 +12,19 @@ def read(export, on_error):
     for rel in export.json_files():
         try:
             data = export.load(rel)
+            if _summary(data):
+                continue
             if not messages.is_thread(data):
                 raise ValueError("not a chat")
             yield from messages.read_thread(rel, data)
         except Exception as err:            # one odd file must not hide the rest
             on_error(rel, err)
+
+
+def _summary(data):
+    """Some downloads come with a small file that only counts the chats, messages and attachments."""
+    return isinstance(data, dict) and "participants" not in data and all(
+        isinstance(data.get(part), dict) for part in ("threads", "messages"))
 
 
 def owner(export):

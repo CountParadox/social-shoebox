@@ -78,7 +78,7 @@ class Merge(Base):
         index = self.index()
         status = self.ask(index, "status")
         self.assertEqual({a["service"]: (a["threads"], a["messages"]) for a in status["accounts"]},
-                         {"instagram": (4, 172), "facebook": (5, 91)})
+                         {"instagram": (4, 172), "facebook": (6, 92)})
         self.assertEqual([a["missing"] for a in status["accounts"]], [1, 1])
         self.assertEqual([e["errors"] for e in status["exports"] if e["errors"]],
                          [[["logged_information/broken.json", "JSONDecodeError"]]])
@@ -187,7 +187,7 @@ class Encrypted(Base):
         index = self.index()
         found = self.ask(index, "status")["accounts"][0]
         self.assertEqual((found["service"], found["name"], found["threads"], found["messages"]),
-                         ("facebook", "Robin Sample", 5, 88))
+                         ("facebook", "Robin Sample", 6, 89))
         self.assertEqual(self.thread(index, "Zoë Testcase")["box"], "encrypted")
         self.assertTrue(any(m["mine"] for m in self.lines(index, "Zoë Testcase")))
 
@@ -209,14 +209,14 @@ class Encrypted(Base):
         self.assertTrue(index.update())
         found = self.ask(index, "status")["accounts"][0]
         # The empty chat has the same people in both; nothing is there twice.
-        self.assertEqual((found["threads"], found["messages"]), (5, 89))
+        self.assertEqual((found["threads"], found["messages"]), (6, 90))
         self.assertEqual([m["text"] for m in self.lines(index, "Trip planning")], ["Trains or a car?"])
         self.assertEqual([m["text"] for m in self.lines(index, "Quiz night")], ["Team name ideas?"])
 
     def test_media_leads_back_to_the_chat(self):
         index = self.index()
         found = [m for m in self.ask(index, "gallery", account="facebook/robinsample", **{"from": "messages"})["media"] if m["ts"] > demo.START + 43 * demo.DAY]
-        self.assertEqual(len(found), 3)      # the file that was lost has nothing to show
+        self.assertEqual(len(found), 4)      # the file that was lost has nothing to show
         for m in found:
             chat = self.ask(index, "thread", id=m["thread"], around=m["ref"])
             self.assertIn(m["id"], [x["id"] for y in chat["messages"] if y["id"] == m["ref"] for x in y["media"]])
@@ -228,6 +228,14 @@ class Encrypted(Base):
         self.assertFalse(index.update())
         self.assertTrue(index.state["error"])
         self.assertEqual(self.thread(index, "Trip planning")["n"], 1)
+
+    def test_the_summary_file_is_no_problem(self):
+        errors = {x["date"]: x["errors"] for x in self.ask(self.index(), "status")["exports"] if x["errors"]}
+        self.assertEqual(list(errors), ["2023-12-14"])
+
+    def test_other_files_keep_their_name(self):
+        sent = self.lines(self.index(), "Kenji Fixture")[-1]["media"][0]
+        self.assertEqual((sent["kind"], sent["name"], sent["missing"]), ("file", "bracket v2.stl", False))
 
     def test_a_file_that_is_not_a_chat_is_listed(self):
         with open(os.path.join(self.exports, "messenger", "messages", "notes.json"), "w") as handle:
@@ -344,7 +352,7 @@ class Check(Base):
             layout.main(os.path.join(self.exports, "messenger"))
         text = out.getvalue()
         self.assertIn("encrypted chat downloads: 1", text)
-        self.assertIn(".messages[].senderName str 88", text)
+        self.assertIn(".messages[].senderName str 89", text)
         self.assertIn("media 3", text)
         for word in ("Robin", "Zo", "Ines", "Trip", "clip", "encrypted 🔒", "Quiz"):
             self.assertNotIn(word, text)

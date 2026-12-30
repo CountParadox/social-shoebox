@@ -235,7 +235,11 @@ def encrypted(base, name="messages", me=OWNER, late=False):
     # Two chats with the same people: only their messages tell them apart.
     chat("Trip planning_%d" % (7 if late else 3), [me, maya, tomas], [secret(tomas, START + 45 * DAY, "Trains or a car?")])
     chat("Quiz night_%d" % (3 if late else 7), [me, maya, tomas], [secret(maya, START + 46 * DAY, "Team name ideas?")])
-    chat("Kenji Fixture_8", [me, kenji], [])
+    f.put("media/bracket v2.stl", b"solid demo\nendsolid demo\n")
+    chat("Kenji Fixture_8", [me, kenji], [secret(kenji, START + 47 * DAY, kind="media", uris=["./media/bracket v2.stl"])])
+    chat("Nobody Yet_9", [me, "Nobody Yet"], [])
+    f.put("summary.json", json.dumps({"threads": {"total": 6, "exported": 6, "failed": 0}, "messages": {"written": 90},
+                                      "attachments": {"total": 5, "downloaded": 4, "failed": 1}}).encode())
     return f
 
 

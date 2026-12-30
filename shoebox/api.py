@@ -45,9 +45,10 @@ def _media(db, owner, ids):
     ids = list(ids)
     for start in range(0, len(ids), 500):
         part = ids[start:start + 500]
-        for row in db.execute("SELECT id, ref, kind, rel FROM media WHERE owner=? AND ref IN (%s) ORDER BY id"
+        for row in db.execute("SELECT id, ref, kind, rel, base FROM media WHERE owner=? AND ref IN (%s) ORDER BY id"
                               % ",".join("?" * len(part)), [owner, *part]):
-            out.setdefault(row["ref"], []).append({"id": row["id"], "kind": row["kind"], "missing": not row["rel"]})
+            out.setdefault(row["ref"], []).append({"id": row["id"], "kind": row["kind"], "missing": not row["rel"],
+                                                    **({"name": row["base"]} if row["kind"] == "file" else {})})
     return out
 
 
@@ -186,7 +187,7 @@ def gallery(db, query, state):
         "WHERE m.rel IS NOT NULL AND m.kind<>'sticker'" + where + " ORDER BY m.ts DESC, m.id DESC LIMIT ?",
         [*args, PAGE + 1]).fetchall()
     return {"media": [{"id": r["id"], "kind": r["kind"], "ts": r["ts"], "owner": r["owner"], "ref": r["ref"],
-                       "thread": r["thread"], "who": r["who"],
+                       "thread": r["thread"], "who": r["who"], **({"name": r["base"]} if r["kind"] == "file" else {}),
                        "title": _title(r, owners) if r["owner"] == "m" else ""} for r in rows[:PAGE]],
             "next": _mark(rows[PAGE - 1]) if len(rows) > PAGE else None}
 

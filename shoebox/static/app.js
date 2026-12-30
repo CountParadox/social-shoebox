@@ -65,7 +65,7 @@ function thumb(m) {
   if (m.missing) return gone();
   if (m.kind === "video") return h("video", {src: `/media/${m.id}#t=0.1`, preload: "metadata", muted: true, playsinline: true, tabindex: -1});
   if (m.kind === "audio") return gone("Voice message");
-  if (m.kind === "file") return gone("File");
+  if (m.kind === "file") return gone(m.name || "File");
   return h("img", {src: "/preview/" + m.id, alt: "", loading: "lazy", onerror: e => e.target.replaceWith(gone("Can't preview this file"))});
 }
 
@@ -73,7 +73,7 @@ function big(m) {
   if (m.missing) return gone();
   if (m.kind === "video") return h("video", {src: "/media/" + m.id, controls: true, autoplay: true, playsinline: true});
   if (m.kind === "audio") return h("audio", {src: "/media/" + m.id, controls: true});
-  const save = () => h("a", {href: `/media/${m.id}?download`, download: true}, "Download the file to open it");
+  const save = () => h("a", {href: `/media/${m.id}?download`, download: true}, m.name ? "Download " + m.name : "Download the file to open it");
   if (m.kind === "file") return save();
   return h("img", {src: "/media/" + m.id, alt: "", onerror: e => e.target.replaceWith(save())});
 }
@@ -294,7 +294,7 @@ function bubble(m, start, group) {
   else if (m.text) parts.push(h("div", {class: "bubble"}, linked(m.text)));
   for (const f of m.media) {
     if (f.kind === "audio" && !f.missing) parts.push(h("audio", {src: "/media/" + f.id, controls: true, preload: "none"}));
-    else if (f.kind === "file" && !f.missing) parts.push(h("a", {class: "bubble", href: `/media/${f.id}?download`, download: true}, "Download file"));
+    else if (f.kind === "file" && !f.missing) parts.push(h("a", {class: "bubble", href: `/media/${f.id}?download`, download: true}, "Download " + f.name));
     else parts.push(h("button", {class: "pic" + (f.kind === "sticker" ? " sticker" : ""), "aria-label": `Open ${f.kind}`, disabled: f.missing,
       onclick: () => show(m.media.filter(y => y.kind !== "audio" && y.kind !== "file").map(media => ({media, about: () => [h("h2", {}, m.who), stamp(m.ts), m.text && h("p", {}, linked(m.text))]})),
         Math.max(0, m.media.filter(y => y.kind !== "audio" && y.kind !== "file").indexOf(f)))}, thumb(f)));
