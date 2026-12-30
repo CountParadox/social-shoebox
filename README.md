@@ -91,6 +91,9 @@ SHOEBOX_EXPORTS=./exports SHOEBOX_DATA=./data SHOEBOX_PASSWORD_FILE=./password.t
 The Compose file also reads `SHOEBOX_EXPORTS_DIR`, `SHOEBOX_DATA_DIR`, `SHOEBOX_PASSWORD_PATH`, `SHOEBOX_BIND`,
 `SHOEBOX_HOST_PORT`, `SHOEBOX_UID`, `SHOEBOX_GID` and `TZ`.
 
+To check that everything arrived, run `python3 -m shoebox check` where it runs (in Docker:
+`docker exec social-shoebox python -m shoebox check`). It compares the exports with the index and prints counts only.
+
 ## What it doesn't do
 
 - It doesn't read exports in HTML format, or ones still in a ZIP file.

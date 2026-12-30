@@ -229,6 +229,21 @@ class Reading(Base):
         self.assertEqual([f[1] for f in found[0]["fields"]], ["one", "2", "Yes"])
 
 
+class Check(Base):
+    def test_counts_agree_and_hold_no_names(self):
+        import contextlib
+        import io
+        from shoebox import check
+        path = self.index().path
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            check.main(self.exports, self.data)
+        self.assertIn("172 messages in the files, 171 distinct, 172 in the index", out.getvalue())
+        self.assertNotIn("Maya", out.getvalue())
+        self.assertNotIn("robin", out.getvalue().lower())
+        self.assertTrue(os.path.exists(path))
+
+
 class Web(Base):
     def setUp(self):
         super().setUp()

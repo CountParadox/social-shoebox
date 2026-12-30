@@ -1,4 +1,5 @@
 """python -m shoebox           start the server
+python -m shoebox check     compare the index with the exports (prints counts only)
 python -m shoebox demo DIR  write made-up exports to DIR, to try it without your own"""
 import logging
 import os
@@ -17,6 +18,9 @@ def main():
         from .demo import make
         make(sys.argv[2])
         return print("Made-up exports written to", sys.argv[2])
+    if sys.argv[1:] == ["check"]:
+        from .check import main as check
+        return check(os.environ.get("SHOEBOX_EXPORTS", "/exports"), os.environ.get("SHOEBOX_DATA", "/data"))
     if len(sys.argv) > 1:
         raise SystemExit(__doc__)
     logging.basicConfig(level=os.environ.get("SHOEBOX_LOG", "INFO").upper(), format="%(asctime)s %(message)s")
