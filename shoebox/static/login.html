@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Sign in · Social Shoebox</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="login">
+<form id="form">
+  <img src="/icon.svg" alt="" width="56" height="56">
+  <h1>Social Shoebox</h1>
+  <label>Name <input name="user" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus></label>
+  <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+  <p id="error" role="alert"></p>
+  <button class="solid">Sign in</button>
+</form>
+<script src="/login.js"></script>
+</body>
+</html>
